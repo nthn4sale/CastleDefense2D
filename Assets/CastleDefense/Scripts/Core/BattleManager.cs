@@ -3,38 +3,39 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// Runs the battle: money/wallet, spawning, target search, pause/speed, win/lose.
+/// The match: economy, recruiting, unit registry/targeting, pause and game over.
 /// </summary>
 public class BattleManager : MonoBehaviour
 {
     public static BattleManager Instance { get; private set; }
 
-    [Header("Stage")]
-    public string stageName = "Stage 1-1";
-    public Castle playerCastle;
-    public Castle enemyCastle;
-    public float laneY = -1.5f;
-    public float laneJitter = 0.2f;
+    [Header("Bases")]
+    public Castle playerCastle; // right side
+    public Castle enemyCastle;  // left side
 
-    [Header("Wallet (index = level - 1)")]
-    public float startingMoney = 250f;
-    public int[] walletMax = { 1000, 1500, 2000, 2500, 3000, 3500, 4000, 5000 };
-    public float[] incomePerSecond = { 25, 35, 45, 55, 65, 75, 85, 100 };
-    [Tooltip("Cost to go from level i+1 to level i+2.")]
-    public int[] upgradeCost = { 100, 200, 300, 400, 500, 600, 700 };
+    [Header("Lane")]
+    public float laneY = -1.6f;
+    public float laneJitter = 0.15f;
+
+    [Header("Economy (index 0 = level 1)")]
+    public float startingMoney = 50f;
+    public int[] maxMoney = { 250, 400, 600, 850, 1150, 1500 };
+    public float[] incomePerSecond = { 12, 18, 25, 33, 42, 52 };
+    [Tooltip("Cost to upgrade FROM this level to the next (one fewer entry than levels).")]
+    public int[] upgradeCost = { 100, 250, 450, 700, 1000 };
 
     public float Money { get; private set; }
-    public int WalletLevel { get; private set; } // 0-based
-    public int MaxMoney => walletMax[WalletLevel];
-    public bool CanUpgradeWallet => WalletLevel < walletMax.Length - 1;
-    public int WalletUpgradeCost => CanUpgradeWallet ? upgradeCost[WalletLevel] : 0;
+    public int EconomyLevel { get; private set; }          // 0-based
+    public int MaxMoney => maxMoney[EconomyLevel];
+    public float Income => incomePerSecond[EconomyLevel];
+    public bool CanUpgradeEconomy => EconomyLevel < maxMoney.Length - 1;
+    public int EconomyUpgradeCost => CanUpgradeEconomy ? upgradeCost[EconomyLevel] : 0;
 
     public bool IsOver { get; private set; }
     public bool Victory { get; private set; }
     public bool IsPaused { get; private set; }
-    public bool IsFast { get; private set; }
 
-    public event Action<bool> BattleEnded; // true = victory
+    public event Action<bool> BattleEnded; // true = player won
 
     readonly List<Unit> playerUnits = new List<Unit>();
     readonly List<Unit> enemyUnits = new List<Unit>();
@@ -60,42 +61,45 @@ public class BattleManager : MonoBehaviour
     void Update()
     {
         if (IsOver) return;
-        Money = Mathf.Min(MaxMoney, Money + incomePerSecond[WalletLevel] * Time.deltaTime);
+        Money = Mathf.Min(MaxMoney, Money + Income * Time.deltaTime);
     }
 
-    // ---------- money ----------
+    // ---------------- economy ----------------
 
     public bool CanAfford(int amount) => Money >= amount;
 
-    public bool TrySpend(int amount)
+    bool TrySpend(int amount)
     {
         if (IsOver || IsPaused || Money < amount) return false;
         Money -= amount;
         return true;
     }
 
-    public bool TryUpgradeWallet()
+    public bool TryUpgradeEconomy()
     {
-        if (!CanUpgradeWallet || !TrySpend(WalletUpgradeCost)) return false;
-        WalletLevel++;
+        if (!CanUpgradeEconomy || !TrySpend(EconomyUpgradeCost)) return false;
+        EconomyLevel++;
+        AudioManager.PlayUpgrade();
         return true;
     }
 
-    public bool TryDeploy(UnitData data)
+    /// <summary>Player recruit: pays the unit's cost and spawns it. Cooldown is handled by the card.</summary>
+    public bool TryRecruit(UnitData data)
     {
-        if (!TrySpend(data.cost)) return false;
+        if (data == null || !TrySpend(data.cost)) return false;
         Spawn(data, Team.Player);
+        AudioManager.PlaySpawn();
         return true;
     }
 
-    // ---------- units ----------
+    // ---------------- units ----------------
 
     public Unit Spawn(UnitData data, Team team)
     {
         if (IsOver || data == null) return null;
         var castle = team == Team.Player ? playerCastle : enemyCastle;
-        float dir = team == Team.Player ? 1f : -1f;
-        var pos = new Vector3(castle.X + dir * castle.halfWidth * 0.7f,
+        float dir = team == Team.Player ? -1f : 1f;
+        var pos = new Vector3(castle.X + dir * castle.halfWidth * 0.6f,
                               laneY + UnityEngine.Random.Range(-laneJitter, laneJitter), 0f);
         var go = new GameObject(data.displayName);
         go.transform.position = pos;
@@ -104,90 +108,54 @@ public class BattleManager : MonoBehaviour
         return unit;
     }
 
-    public void Register(Unit u) => ListFor(u.Team).Add(u);
+    public void Register(Unit u) { var l = ListFor(u.Team); if (!l.Contains(u)) l.Add(u); }
     public void Unregister(Unit u) => ListFor(u.Team).Remove(u);
     public IReadOnlyList<Unit> UnitsOf(Team team) => ListFor(team);
     List<Unit> ListFor(Team team) => team == Team.Player ? playerUnits : enemyUnits;
 
-    public void OnUnitDied(Unit u)
+    /// <summary>Space between the attacker's front and the target's body (negative = overlapping).</summary>
+    static float Gap(Unit from, IDamageable t) => (t.X - from.X) * from.Dir - t.HalfWidth - from.HalfWidth;
+
+    static bool InRange(Unit from, IDamageable t)
     {
-        Unregister(u);
-        if (u.Team == Team.Enemy && !IsOver)
-            Money = Mathf.Min(MaxMoney, Money + u.Data.moneyReward);
+        if (t == null || !t.IsAlive) return false;
+        if ((t.X - from.X) * from.Dir < -0.3f) return false; // behind us
+        return Gap(from, t) <= from.Data.range;
     }
 
-    /// <summary>Gap between the attacker's front and the target's body (negative = overlapping).</summary>
-    static float Gap(Unit from, IDamageable t, float dir) => (t.X - from.X) * dir - t.HalfWidth - from.HalfWidth;
-
-    static bool InRange(Unit from, IDamageable t, float range, float dir)
+    /// <summary>Closest enemy unit in range, otherwise the enemy castle if in range, otherwise null.</summary>
+    public IDamageable FindClosestTarget(Unit from)
     {
-        if (!t.IsAlive) return false;
-        if ((t.X - from.X) * dir < -0.3f) return false; // target is behind us
-        return Gap(from, t, dir) <= range;
-    }
-
-    public IDamageable FindClosestTarget(Unit from, float range)
-    {
-        float dir = from.Team == Team.Player ? 1f : -1f;
         IDamageable best = null;
         float bestGap = float.MaxValue;
-        foreach (var u in ListFor(Opposite(from.Team)))
+        foreach (var u in ListFor(from.Team == Team.Player ? Team.Enemy : Team.Player))
         {
-            if (!InRange(from, u, range, dir)) continue;
-            float g = Gap(from, u, dir);
+            if (!InRange(from, u)) continue;
+            float g = Gap(from, u);
             if (g < bestGap) { bestGap = g; best = u; }
         }
+        if (best != null) return best;
         var castle = from.Team == Team.Player ? enemyCastle : playerCastle;
-        if (best == null && InRange(from, castle, range, dir)) best = castle;
-        return best;
+        return InRange(from, castle) ? castle : null;
     }
 
-    public void CollectTargets(Unit from, float range, List<IDamageable> results)
-    {
-        float dir = from.Team == Team.Player ? 1f : -1f;
-        foreach (var u in ListFor(Opposite(from.Team)))
-            if (InRange(from, u, range, dir)) results.Add(u);
-        var castle = from.Team == Team.Player ? enemyCastle : playerCastle;
-        if (InRange(from, castle, range, dir)) results.Add(castle);
-    }
-
-    /// <summary>Keeps knocked-back units from flying behind their own castle.</summary>
-    public float ClampToField(Team team, float x)
-    {
-        return team == Team.Player ? Mathf.Max(x, playerCastle.X) : Mathf.Min(x, enemyCastle.X);
-    }
-
-    static Team Opposite(Team t) => t == Team.Player ? Team.Enemy : Team.Player;
-
-    // ---------- flow ----------
+    // ---------------- flow ----------------
 
     public void SetPaused(bool paused)
     {
         if (IsOver) return;
         IsPaused = paused;
-        ApplyTimeScale();
+        Time.timeScale = paused ? 0f : 1f;
     }
-
-    public void ToggleFast()
-    {
-        IsFast = !IsFast;
-        ApplyTimeScale();
-    }
-
-    void ApplyTimeScale() => Time.timeScale = IsPaused ? 0f : (IsFast ? 2f : 1f);
 
     void OnCastleDestroyed(Castle c)
     {
         if (IsOver) return;
         IsOver = true;
-        Victory = c.Team == Team.Enemy;
         IsPaused = false;
         Time.timeScale = 1f;
-
-        // the losing side's units are knocked away
-        var losers = new List<Unit>(ListFor(c.Team));
-        foreach (var u in losers) u.TakeDamage(int.MaxValue / 2);
-
+        Victory = c.Team == Team.Enemy;
+        if (Victory) AudioManager.PlayVictory(); else AudioManager.PlayDefeat();
         BattleEnded?.Invoke(Victory);
     }
 }

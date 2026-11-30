@@ -2,46 +2,44 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
-/// <summary>Top bar, pause menu, result screen and keyboard shortcuts.</summary>
+/// <summary>Pause button + pause menu (Continue, Settings, Restart, Main Menu), result screen and shortcuts.</summary>
 public class BattleUI : MonoBehaviour
 {
-    [Header("Top bar")]
-    public Text stageText;
-    public Button pauseButton;
-    public Button speedButton;
-    public Image speedButtonImage;
-
     [Header("Pause")]
-    public GameObject pausePanel;
-    public Button resumeButton;
-    public Button pauseRestartButton;
+    public Button pauseButton;
+    public GameObject pausePanel;     // dark background + menu
+    public GameObject pauseMenu;      // the box with the 4 buttons
+    public Button continueButton;
+    public Button settingsButton;
+    public Button restartButton;
+    public Button mainMenuButton;
+    public SettingsPanel settingsPanel;
 
     [Header("Result")]
     public GameObject resultPanel;
-    public Text resultText;
+    public Text resultTitle;
     public Button resultRestartButton;
+    public Button resultMainMenuButton;
 
-    [Header("Shortcuts (1-5 = units, Q = wallet, Space = cannon, Esc = pause, F = speed)")]
-    public UnitButton[] unitButtons;
-    public WalletButton walletButton;
-    public CannonButton cannonButton;
-
-    static readonly Color SpeedOff = new Color(1f, 0.8f, 0.15f);
-    static readonly Color SpeedOn = new Color(1f, 0.45f, 0.1f);
+    [Header("Keyboard shortcuts: 1-5 recruit, Q upgrade economy, Esc pause")]
+    public RecruitCard[] recruitCards;
+    public EconomyUI economy;
 
     void Start()
     {
-        var bm = BattleManager.Instance;
-        stageText.text = bm.stageName;
         pausePanel.SetActive(false);
         resultPanel.SetActive(false);
+        settingsPanel.gameObject.SetActive(false);
 
-        pauseButton.onClick.AddListener(() => SetPaused(true));
-        resumeButton.onClick.AddListener(() => SetPaused(false));
-        speedButton.onClick.AddListener(ToggleSpeed);
-        pauseRestartButton.onClick.AddListener(Restart);
+        pauseButton.onClick.AddListener(() => { AudioManager.PlayClick(); SetPaused(true); });
+        continueButton.onClick.AddListener(() => { AudioManager.PlayClick(); SetPaused(false); });
+        settingsButton.onClick.AddListener(() => { AudioManager.PlayClick(); settingsPanel.Open(pauseMenu); });
+        restartButton.onClick.AddListener(Restart);
+        mainMenuButton.onClick.AddListener(GoToMainMenu);
         resultRestartButton.onClick.AddListener(Restart);
-        bm.BattleEnded += OnBattleEnded;
+        resultMainMenuButton.onClick.AddListener(GoToMainMenu);
+
+        BattleManager.Instance.BattleEnded += OnBattleEnded;
     }
 
     void SetPaused(bool paused)
@@ -50,27 +48,32 @@ public class BattleUI : MonoBehaviour
         if (bm.IsOver) return;
         bm.SetPaused(paused);
         pausePanel.SetActive(paused);
-    }
-
-    void ToggleSpeed()
-    {
-        var bm = BattleManager.Instance;
-        bm.ToggleFast();
-        speedButtonImage.color = bm.IsFast ? SpeedOn : SpeedOff;
+        pauseMenu.SetActive(true);
+        settingsPanel.gameObject.SetActive(false);
+        pauseButton.gameObject.SetActive(!paused);
     }
 
     void OnBattleEnded(bool victory)
     {
         pausePanel.SetActive(false);
+        pauseButton.gameObject.SetActive(false);
         resultPanel.SetActive(true);
-        resultText.text = victory ? "VICTORY!" : "DEFEAT...";
-        resultText.color = victory ? new Color(1f, 0.85f, 0.2f) : new Color(0.9f, 0.3f, 0.3f);
+        resultTitle.text = victory ? "VICTORY!" : "DEFEAT";
+        resultTitle.color = victory ? new Color(1f, 0.86f, 0.25f) : new Color(1f, 0.4f, 0.35f);
     }
 
     void Restart()
     {
+        AudioManager.PlayClick();
         Time.timeScale = 1f;
-        SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+        SceneManager.LoadScene(SceneNames.Battle);
+    }
+
+    void GoToMainMenu()
+    {
+        AudioManager.PlayClick();
+        Time.timeScale = 1f;
+        SceneManager.LoadScene(SceneNames.MainMenu);
     }
 
     void Update()
@@ -78,45 +81,49 @@ public class BattleUI : MonoBehaviour
         var bm = BattleManager.Instance;
         if (bm == null || bm.IsOver) return;
 
-        if (KeyDown(Key.Escape)) SetPaused(!bm.IsPaused);
+        if (EscapePressed())
+        {
+            if (settingsPanel.gameObject.activeSelf) settingsPanel.Close();
+            else SetPaused(!bm.IsPaused);
+        }
         if (bm.IsPaused) return;
-        if (KeyDown(Key.F)) ToggleSpeed();
-        if (KeyDown(Key.Q) && walletButton) walletButton.Press();
-        if (KeyDown(Key.Space) && cannonButton) cannonButton.Press();
-        for (int i = 0; i < unitButtons.Length && i < 5; i++)
-            if (KeyDown(Key.Digit1 + i)) unitButtons[i].Press();
+
+        if (KeyPressed(KeyIndex.Q) && economy) economy.Upgrade();
+        for (int i = 0; i < recruitCards.Length && i < 5; i++)
+            if (KeyPressed(KeyIndex.Digit1 + i)) recruitCards[i].Recruit();
     }
 
-    // Works with both the old Input Manager and the new Input System.
-    enum Key { Escape, F, Q, Space, Digit1, Digit2, Digit3, Digit4, Digit5 }
+    // ---- input that works with the new Input System (Universal 2D default) and the old Input Manager ----
+    enum KeyIndex { Q, Digit1, Digit2, Digit3, Digit4, Digit5 }
 
-    static bool KeyDown(Key k)
+    static bool EscapePressed()
+    {
+#if ENABLE_INPUT_SYSTEM
+        var kb = UnityEngine.InputSystem.Keyboard.current;
+        return kb != null && kb.escapeKey.wasPressedThisFrame;
+#else
+        return Input.GetKeyDown(KeyCode.Escape);
+#endif
+    }
+
+    static bool KeyPressed(KeyIndex k)
     {
 #if ENABLE_INPUT_SYSTEM
         var kb = UnityEngine.InputSystem.Keyboard.current;
         if (kb == null) return false;
         switch (k)
         {
-            case Key.Escape: return kb.escapeKey.wasPressedThisFrame;
-            case Key.F: return kb.fKey.wasPressedThisFrame;
-            case Key.Q: return kb.qKey.wasPressedThisFrame;
-            case Key.Space: return kb.spaceKey.wasPressedThisFrame;
-            case Key.Digit1: return kb.digit1Key.wasPressedThisFrame;
-            case Key.Digit2: return kb.digit2Key.wasPressedThisFrame;
-            case Key.Digit3: return kb.digit3Key.wasPressedThisFrame;
-            case Key.Digit4: return kb.digit4Key.wasPressedThisFrame;
-            case Key.Digit5: return kb.digit5Key.wasPressedThisFrame;
+            case KeyIndex.Q: return kb.qKey.wasPressedThisFrame;
+            case KeyIndex.Digit1: return kb.digit1Key.wasPressedThisFrame;
+            case KeyIndex.Digit2: return kb.digit2Key.wasPressedThisFrame;
+            case KeyIndex.Digit3: return kb.digit3Key.wasPressedThisFrame;
+            case KeyIndex.Digit4: return kb.digit4Key.wasPressedThisFrame;
+            case KeyIndex.Digit5: return kb.digit5Key.wasPressedThisFrame;
         }
         return false;
 #else
-        switch (k)
-        {
-            case Key.Escape: return Input.GetKeyDown(KeyCode.Escape);
-            case Key.F: return Input.GetKeyDown(KeyCode.F);
-            case Key.Q: return Input.GetKeyDown(KeyCode.Q);
-            case Key.Space: return Input.GetKeyDown(KeyCode.Space);
-            default: return Input.GetKeyDown(KeyCode.Alpha1 + (k - Key.Digit1));
-        }
+        if (k == KeyIndex.Q) return Input.GetKeyDown(KeyCode.Q);
+        return Input.GetKeyDown(KeyCode.Alpha1 + (k - KeyIndex.Digit1));
 #endif
     }
 }

@@ -1,12 +1,10 @@
-using UnityEngine;
-
 public enum Team
 {
-    Player, // walks to the right
-    Enemy   // walks to the left
+    Player, // base on the RIGHT, units walk LEFT
+    Enemy   // base on the LEFT, units walk RIGHT
 }
 
-/// <summary>Anything that can be hit: units and castles.</summary>
+/// <summary>Anything that can be attacked: units and castles.</summary>
 public interface IDamageable
 {
     Team Team { get; }

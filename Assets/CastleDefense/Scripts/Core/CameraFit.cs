@@ -1,6 +1,6 @@
 using UnityEngine;
 
-/// <summary>Keeps the whole battlefield width visible on any screen aspect.</summary>
+/// <summary>Keeps the whole battlefield width visible on any screen aspect ratio.</summary>
 [RequireComponent(typeof(Camera))]
 public class CameraFit : MonoBehaviour
 {
@@ -10,9 +10,5 @@ public class CameraFit : MonoBehaviour
 
     void Awake() => cam = GetComponent<Camera>();
 
-    void Update()
-    {
-        float size = worldWidth / cam.aspect * 0.5f;
-        cam.orthographicSize = Mathf.Max(minOrthoSize, size);
-    }
+    void Update() => cam.orthographicSize = Mathf.Max(minOrthoSize, worldWidth / cam.aspect * 0.5f);
 }

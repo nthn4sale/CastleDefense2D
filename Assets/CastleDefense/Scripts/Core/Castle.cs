@@ -1,13 +1,14 @@
 using System;
 using UnityEngine;
 
-/// <summary>A base. When its health reaches 0 the battle ends.</summary>
+/// <summary>A base. When its HP reaches 0 the match is over.</summary>
 public class Castle : MonoBehaviour, IDamageable
 {
     [SerializeField] Team team = Team.Player;
     public int maxHealth = 1000;
     public float halfWidth = 1.1f;
-    public Transform visual; // child with the SpriteRenderer, used for shake
+    [Tooltip("Child with the SpriteRenderer (shakes when hit).")]
+    public Transform visual;
 
     public event Action<Castle> Destroyed;
 
@@ -36,7 +37,7 @@ public class Castle : MonoBehaviour, IDamageable
     {
         if (!IsAlive) return;
         Health = Mathf.Max(0, Health - amount);
-        shakeTimer = 0.15f;
+        shakeTimer = 0.12f;
         if (Health <= 0) Destroyed?.Invoke(this);
     }
 
@@ -46,13 +47,13 @@ public class Castle : MonoBehaviour, IDamageable
         if (shakeTimer > 0f)
         {
             shakeTimer -= Time.deltaTime;
-            visual.localPosition = visualBase + (Vector3)(UnityEngine.Random.insideUnitCircle * 0.06f);
-            if (sr) sr.color = new Color(1f, 0.75f, 0.75f);
+            visual.localPosition = visualBase + (Vector3)(UnityEngine.Random.insideUnitCircle * 0.05f);
+            if (sr) sr.color = new Color(1f, 0.8f, 0.8f);
         }
         else
         {
             visual.localPosition = visualBase;
-            if (sr) sr.color = IsAlive ? Color.white : new Color(0.4f, 0.4f, 0.4f);
+            if (sr) sr.color = IsAlive ? Color.white : new Color(0.35f, 0.35f, 0.35f);
         }
     }
 }
